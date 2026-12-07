@@ -1,4 +1,4 @@
-
+import re
 import argparse
 import hashlib
 import uuid
@@ -80,26 +80,61 @@ def create_tables(con, source_file):
         )
     """)
 
+    con.execute("""
+        ALTER TABLE ingestion_runs
+        ADD COLUMN IF NOT EXISTS source_month VARCHAR
+    """)
+
+    # Backfill reporting months for older ingestion runs.
+    con.execute("""
+        UPDATE ingestion_runs
+        SET source_month = regexp_extract(
+            source_file,
+            '(\\d{4}-\\d{2})',
+            1
+        )
+        WHERE source_month IS NULL
+    """)
+
     return columns
 
 
-def ingest(source_file):
+def ingest(
+    source_file,
+    database_path=DATABASE,
+    zone_source=ZONE_SOURCE,
+    source_month=None
+):
     """Load one monthly Parquet file and record its ingestion run."""
 
     if not source_file.exists():
         raise FileNotFoundError(f"Source file not found: {source_file}")
 
-    if not ZONE_SOURCE.exists():
-        raise FileNotFoundError(f"Zone lookup not found: {ZONE_SOURCE}")
+    if not zone_source.exists():
+        raise FileNotFoundError(f"Zone lookup not found: {zone_source}")
 
-    DATABASE.parent.mkdir(parents=True, exist_ok=True)
+    database_path.parent.mkdir(parents=True, exist_ok=True)
 
     run_id = str(uuid.uuid4())
     started_at = datetime.now(timezone.utc).replace(tzinfo=None)
     source_hash = calculate_sha256(source_file)
     source_name = source_file.name
 
-    con = duckdb.connect(str(DATABASE))
+    # Identify the reporting month.
+    if source_month is None:
+        match = re.search(r"\d{4}-\d{2}", source_name)
+
+        if not match:
+            raise ValueError(
+                "Reporting month is required (format: YYYY-MM)."
+            )
+
+        source_month = match.group()
+
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", source_month):
+        raise ValueError("Invalid reporting month. Use YYYY-MM.")
+
+    con = duckdb.connect(str(database_path))
 
     rows_read = 0
     rows_loaded = 0
@@ -107,19 +142,6 @@ def ingest(source_file):
 
     try:
         columns = create_tables(con, source_file)
-
-        # Prevent accidentally loading the same source file twice.
-        previous_run = con.execute("""
-            SELECT COUNT(*)
-            FROM ingestion_runs
-            WHERE source_sha256 = ?
-              AND status = 'SUCCESS'
-        """, [source_hash]).fetchone()[0]
-
-        if previous_run:
-            print("This exact source file has already been loaded.")
-            print("No duplicate records were inserted.")
-            return
 
         column_sql = ", ".join(
             quote_identifier(c) for c in columns
@@ -132,6 +154,28 @@ def ingest(source_file):
         ).fetchone()[0]
 
         con.execute("BEGIN TRANSACTION")
+
+        # Remove previous records for this reporting month.
+        # Keep the old ingestion run history for auditing.
+        con.execute("""
+            DELETE FROM accepted_trips
+            WHERE ingestion_run_id IN (
+                SELECT run_id
+                FROM ingestion_runs
+                WHERE source_month = ?
+                AND status = 'SUCCESS'
+            )
+        """, [source_month])
+
+        con.execute("""
+            DELETE FROM rejected_trips
+            WHERE ingestion_run_id IN (
+                SELECT run_id
+                FROM ingestion_runs
+                WHERE source_month = ?
+                AND status = 'SUCCESS'
+            )
+        """, [source_month])
 
         # Load valid records.
         con.execute(f"""
@@ -147,7 +191,9 @@ def ingest(source_file):
                 ?,
                 ?
             FROM read_parquet(?)
-            WHERE tpep_dropoff_datetime >= tpep_pickup_datetime
+            WHERE tpep_pickup_datetime IS NOT NULL
+                AND tpep_dropoff_datetime IS NOT NULL
+                AND tpep_dropoff_datetime >= tpep_pickup_datetime
         """, [
             run_id,
             source_name,
@@ -171,7 +217,34 @@ def ingest(source_file):
                 ?,
                 ?
             FROM read_parquet(?)
-            WHERE tpep_dropoff_datetime < tpep_pickup_datetime
+            WHERE tpep_pickup_datetime IS NOT NULL
+                AND tpep_dropoff_datetime IS NOT NULL
+                AND tpep_dropoff_datetime < tpep_pickup_datetime
+        """, [
+            run_id,
+            source_name,
+            source_hash,
+            str(source_file)
+        ])
+
+        # Set aside records with missing timestamps.
+        con.execute(f"""
+            INSERT INTO rejected_trips (
+                {column_sql},
+                reject_reason,
+                ingestion_run_id,
+                source_file,
+                source_sha256
+            )
+            SELECT
+                {column_sql},
+                'MISSING_TIMESTAMP',
+                ?,
+                ?,
+                ?
+            FROM read_parquet(?)
+            WHERE tpep_pickup_datetime IS NULL
+               OR tpep_dropoff_datetime IS NULL
         """, [
             run_id,
             source_name,
@@ -184,7 +257,7 @@ def ingest(source_file):
             CREATE OR REPLACE TABLE taxi_zones AS
             SELECT *
             FROM read_csv_auto(?)
-        """, [str(ZONE_SOURCE)])
+        """, [str(zone_source)])
 
         # Count records inserted for this run.
         rows_loaded = con.execute("""
@@ -209,9 +282,20 @@ def ingest(source_file):
         finished_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
         con.execute("""
-            INSERT INTO ingestion_runs VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            INSERT INTO ingestion_runs (
+                run_id,
+                source_file,
+                source_sha256,
+                started_at,
+                finished_at,
+                rows_read,
+                rows_loaded,
+                rows_set_aside,
+                status,
+                error_message,
+                source_month
             )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, [
             run_id,
             source_name,
@@ -222,7 +306,8 @@ def ingest(source_file):
             rows_loaded,
             rows_set_aside,
             "SUCCESS",
-            None
+            None,
+            source_month
         ])
 
         con.execute("COMMIT")
@@ -259,7 +344,8 @@ def ingest(source_file):
             0,
             0,
             "FAILED",
-            str(error)
+            str(error),
+            source_month
         ])
 
         raise

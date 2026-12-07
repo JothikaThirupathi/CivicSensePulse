@@ -1,96 +1,142 @@
 
+from datetime import datetime
+
 import duckdb
-from pathlib import Path
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from pipeline.ingest import ingest
 
 
-ROOT = Path(__file__).resolve().parents[1]
-DATABASE = ROOT / "data" / "clean" / "civicpulse.duckdb"
+def create_source(path, pickups, dropoffs):
+    """Create a small sample Parquet file for testing."""
+
+    table = pa.table({
+        "VendorID": [1] * len(pickups),
+        "tpep_pickup_datetime": pickups,
+        "tpep_dropoff_datetime": dropoffs,
+    })
+
+    pq.write_table(table, path)
 
 
-def get_connection():
-    assert DATABASE.exists(), "Database does not exist. Run ingestion first."
-    return duckdb.connect(str(DATABASE), read_only=True)
+def create_zone_file(path):
+    """Create a small taxi-zone lookup CSV."""
+
+    path.write_text(
+        "LocationID,Borough,Zone,service_zone\n"
+        "1,Manhattan,Test Zone,Yellow Zone\n"
+    )
 
 
-def test_accepted_records_count():
-    con = get_connection()
+def test_ingestion_reconciliation(tmp_path):
+    source = tmp_path / "sample.parquet"
+    database = tmp_path / "test.duckdb"
+    zones = tmp_path / "zones.csv"
 
-    count = con.execute(
+    create_zone_file(zones)
+
+    create_source(
+        source,
+        [
+            datetime(2025, 1, 1, 10),
+            datetime(2025, 1, 1, 11),
+            datetime(2025, 1, 1, 12),
+            None,
+            datetime(2025, 1, 1, 14),
+        ],
+        [
+            datetime(2025, 1, 1, 11),
+            datetime(2025, 1, 1, 11),
+            datetime(2025, 1, 1, 11),
+            datetime(2025, 1, 1, 13),
+            None,
+        ],
+    )
+
+    ingest(source, database, zones, "2025-01")
+
+    con = duckdb.connect(str(database), read_only=True)
+
+    rows_read, loaded, set_aside = con.execute("""
+        SELECT rows_read, rows_loaded, rows_set_aside
+        FROM ingestion_runs
+        WHERE status = 'SUCCESS'
+    """).fetchone()
+
+    reasons = dict(con.execute("""
+        SELECT reject_reason, COUNT(*)
+        FROM rejected_trips
+        GROUP BY reject_reason
+    """).fetchall())
+
+    con.close()
+
+    assert rows_read == 5
+    assert loaded == 2
+    assert set_aside == 3
+    assert rows_read == loaded + set_aside
+    assert reasons == {
+        "INVALID_TIMESTAMP_ORDER": 1,
+        "MISSING_TIMESTAMP": 2,
+    }
+
+
+def test_month_replacement_prevents_duplicates(tmp_path):
+    source = tmp_path / "sample.parquet"
+    database = tmp_path / "test.duckdb"
+    zones = tmp_path / "zones.csv"
+
+    create_zone_file(zones)
+
+    # First version: two accepted records.
+    create_source(
+        source,
+        [
+            datetime(2025, 1, 1, 10),
+            datetime(2025, 1, 1, 11),
+        ],
+        [
+            datetime(2025, 1, 1, 12),
+            datetime(2025, 1, 1, 13),
+        ],
+    )
+
+    ingest(source, database, zones, "2025-01")
+
+    # Corrected version: one accepted and one rejected record.
+    create_source(
+        source,
+        [
+            datetime(2025, 1, 1, 10),
+            datetime(2025, 1, 1, 14),
+        ],
+        [
+            datetime(2025, 1, 1, 12),
+            datetime(2025, 1, 1, 13),
+        ],
+    )
+
+    ingest(source, database, zones, "2025-01")
+
+    con = duckdb.connect(str(database), read_only=True)
+
+    accepted = con.execute(
         "SELECT COUNT(*) FROM accepted_trips"
     ).fetchone()[0]
 
-    con.close()
-
-    assert count == 3_475_102
-
-
-def test_rejected_records_count():
-    con = get_connection()
-
-    count = con.execute(
+    rejected = con.execute(
         "SELECT COUNT(*) FROM rejected_trips"
     ).fetchone()[0]
 
-    con.close()
-
-    assert count == 124
-
-
-def test_row_reconciliation():
-    con = get_connection()
-
-    rows_read, rows_loaded, rows_set_aside = con.execute("""
-        SELECT
-            rows_read,
-            rows_loaded,
-            rows_set_aside
+    run_count = con.execute("""
+        SELECT COUNT(*)
         FROM ingestion_runs
         WHERE status = 'SUCCESS'
-        ORDER BY started_at DESC
-        LIMIT 1
-    """).fetchone()
-
-    con.close()
-
-    assert rows_read == rows_loaded + rows_set_aside
-
-
-def test_ingestion_run_status():
-    con = get_connection()
-
-    status = con.execute("""
-        SELECT status
-        FROM ingestion_runs
-        ORDER BY started_at DESC
-        LIMIT 1
     """).fetchone()[0]
 
     con.close()
 
-    assert status == "SUCCESS"
-
-
-def test_rejection_reason():
-    con = get_connection()
-
-    reasons = con.execute("""
-        SELECT reject_reason, COUNT(*)
-        FROM rejected_trips
-        GROUP BY reject_reason
-    """).fetchall()
-
-    con.close()
-
-    assert reasons == [("INVALID_TIMESTAMP_ORDER", 124)]
-
-
-def test_taxi_zone_lookup():
-    con = get_connection()
-
-    count = con.execute(
-        "SELECT COUNT(*) FROM taxi_zones"
-    ).fetchone()[0]
-
-    con.close()
-
-    assert count == 265
+    assert accepted == 1
+    assert rejected == 1
+    assert run_count == 2
