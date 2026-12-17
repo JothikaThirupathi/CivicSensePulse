@@ -1,14 +1,13 @@
+.PHONY: rebuild load test dashboard report
 
-.PHONY: install ingest test verify
-
-install:
-	python -m pip install -r requirements.txt
-
-ingest:
-	python -m pipeline.ingest
+rebuild:
+	python -m src.pipeline rebuild
 
 test:
 	python -m pytest -v
 
-verify:
-	python -c "import duckdb; c=duckdb.connect('data/clean/civicpulse.duckdb', read_only=True); print(c.execute('SELECT status, rows_read, rows_loaded, rows_set_aside FROM ingestion_runs ORDER BY started_at DESC LIMIT 1').fetchall()); c.close()"
+dashboard:
+	streamlit run app/dashboard.py
+
+report:
+	python -m src.pipeline report

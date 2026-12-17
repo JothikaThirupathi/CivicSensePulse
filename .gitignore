@@ -1,14 +1,23 @@
 # Python
-.venv/
 __pycache__/
 *.py[cod]
+*$py.class
+.venv/
+venv/
 .pytest_cache/
 
-# Raw and generated data
+# Raw client data (contains PII - NEVER commit)
 data/raw/
-data/clean/
+*.zip
+
+# Generated local database and Parquet artifacts
+data/duckdb/
+data/parquet/
 *.duckdb
 *.duckdb.wal
 
-# Environment
-.env
+# Logs and OS files
+logs/
+*.log
+.DS_Store
+Thumbs.db
