@@ -10,18 +10,18 @@
 
 | file_name | rows_read | rows_loaded | rows_rejected | duration_sec | status |
 | --- | --- | --- | --- | --- | --- |
-| VUVL_dockets_2025_11.csv | 2356 | 1882 | 474 | 0.8995 | SUCCESS |
-| VUVL_dockets_2025_12.csv | 2198 | 1756 | 442 | 0.6075 | SUCCESS |
-| VUVL_dockets_2026_01.csv | 2381 | 1913 | 468 | 0.5277 | SUCCESS |
-| VUVL_dockets_2026_02.csv | 2204 | 1788 | 416 | 0.4321 | SUCCESS |
-| VUVL_dockets_2026_03.csv | 2338 | 1895 | 443 | 0.3801 | SUCCESS |
-| VUVL_dockets_2026_04.csv | 2185 | 1811 | 374 | 0.3459 | SUCCESS |
-| VUVL_dockets_2026_05.csv | 2680 | 2182 | 498 | 0.2971 | SUCCESS |
-| VUVL_dockets_2026_06.csv | 3808 | 3228 | 580 | 0.2576 | SUCCESS |
-| VUVL_dockets_2026_07.csv | 5607 | 4933 | 674 | 0.342 | SUCCESS |
-| VUVL_dockets_2026_08.csv | 4781 | 4106 | 675 | 0.3132 | SUCCESS |
-| VUVL_dockets_2026_09.csv | 3755 | 3176 | 579 | 0.2868 | SUCCESS |
-| VUVL_dockets_2026_10.csv | 2225 | 1805 | 420 | 0.194 | SUCCESS |
+| VUVL_dockets_2025_11.csv | 2356 | 1882 | 474 | 0.2625 | SUCCESS |
+| VUVL_dockets_2025_12.csv | 2198 | 1756 | 442 | 0.178 | SUCCESS |
+| VUVL_dockets_2026_01.csv | 2381 | 1913 | 468 | 0.1751 | SUCCESS |
+| VUVL_dockets_2026_02.csv | 2204 | 1788 | 416 | 0.1652 | SUCCESS |
+| VUVL_dockets_2026_03.csv | 2338 | 1895 | 443 | 0.1686 | SUCCESS |
+| VUVL_dockets_2026_04.csv | 2185 | 1811 | 374 | 0.1686 | SUCCESS |
+| VUVL_dockets_2026_05.csv | 2680 | 2182 | 498 | 0.3049 | SUCCESS |
+| VUVL_dockets_2026_06.csv | 3808 | 3228 | 580 | 0.258 | SUCCESS |
+| VUVL_dockets_2026_07.csv | 5607 | 4933 | 674 | 0.3926 | SUCCESS |
+| VUVL_dockets_2026_08.csv | 4781 | 4106 | 675 | 0.6525 | SUCCESS |
+| VUVL_dockets_2026_09.csv | 3755 | 3176 | 579 | 0.5644 | SUCCESS |
+| VUVL_dockets_2026_10.csv | 2225 | 1805 | 420 | 0.3688 | SUCCESS |
 
 ## 2. Rows Set Aside by Reason Code
 

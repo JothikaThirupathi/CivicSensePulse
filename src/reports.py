@@ -11,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from src.config import DB_PATH, DOCS_DIR, FIGURES_DIR, REASON_CODES, REPORTS_DIR
+from src.config import DB_PATH, DOCS_DIR, FIGURES_DIR, REASON_CODES, REPORTS_DIR, PROJECT_ROOT
 
 
 def _df_to_markdown(df: pd.DataFrame) -> str:
@@ -107,7 +107,7 @@ def generate_findings_report(
     figures_dir: Path | None = None,
 ) -> Path:
     """Generate management findings report with <= 6 charts and <= 3 recommendations (Week 4 Task 1)."""
-    out_report = report_path or (REPORTS_DIR / "findings_report.md")
+    out_report = report_path or (PROJECT_ROOT / "report" / "findings.md")
     fig_dir = figures_dir or FIGURES_DIR
     out_report.parent.mkdir(parents=True, exist_ok=True)
     fig_dir.mkdir(parents=True, exist_ok=True)
@@ -348,26 +348,60 @@ def generate_findings_report(
     fig.savefig(fig_dir / "chart6_mixed_sensitivity.png")
     plt.close(fig)
 
-    # Build key summary metrics for prose
+    # Build report metrics from the query results above.
     rural_only_ns = ns_sub_df[ns_sub_df["area_type"] == "RURAL"]
     urban_ns = ns_sub_df[ns_sub_df["area_type"] == "URBAN"]
     mixed_ns = ns_sub_df[ns_sub_df["area_type"] == "MIXED"]
 
-    umred = ns_sub_df[ns_sub_df["subdivision_key"] == "UMRED"].iloc[0]
-    katol = ns_sub_df[ns_sub_df["subdivision_key"] == "KATOL"].iloc[0]
-    saoner = ns_sub_df[ns_sub_df["subdivision_key"] == "SAONER"].iloc[0]
+    umred = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "UMRED"].iloc[0]
+    katol = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "KATOL"].iloc[0]
+    saoner = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "SAONER"].iloc[0]
 
+    # The monthly RURAL SoP cohort includes mixed subdivisions because they are
+    # currently assessed against the rural 24-hour standard.
     u_pre = piv_med.loc["2025-11":"2026-05", "URBAN"].mean()
     r_pre = piv_med.loc["2025-11":"2026-05", "RURAL"].mean()
     u_mon = piv_med.loc["2026-06":"2026-09", "URBAN"].mean()
     r_mon = piv_med.loc["2026-06":"2026-09", "RURAL"].mean()
+
+    monthly_gap = (piv_med["RURAL"] - piv_med["URBAN"]).dropna()
+    peak_month = str(monthly_gap.idxmax())
+    peak_gap = float(monthly_gap.max())
+    peak_rural_median = float(piv_med.loc[peak_month, "RURAL"])
+    peak_urban_median = float(piv_med.loc[peak_month, "URBAN"])
+
+    rural_aggregate_median = conn.execute(
+        """
+        SELECT ROUND(MEDIAN(resolution_hours) FILTER (WHERE is_closed), 2)
+        FROM fact_complaints
+        WHERE NOT is_planned_shutdown
+          AND category_key = 'NO SUPPLY'
+          AND sop_area_class = 'RURAL'
+        """
+    ).fetchone()[0]
+    rural_aggregate_median = (
+        float(rural_aggregate_median) if rural_aggregate_median is not None else float("nan")
+    )
+
+    urban_median_min = float(urban_ns["median_hrs"].min()) if not urban_ns.empty else float("nan")
+    urban_median_max = float(urban_ns["median_hrs"].max()) if not urban_ns.empty else float("nan")
+    urban_pct_min = float(urban_ns["pct_within"].min()) if not urban_ns.empty else float("nan")
+    urban_pct_max = float(urban_ns["pct_within"].max()) if not urban_ns.empty else float("nan")
+    mixed_24_min = float(mixed_sens["pct_at_24h"].min()) if not mixed_sens.empty else float("nan")
+    mixed_24_max = float(mixed_sens["pct_at_24h"].max()) if not mixed_sens.empty else float("nan")
+    mixed_4_min = float(mixed_sens["pct_at_4h"].min()) if not mixed_sens.empty else float("nan")
+    mixed_4_max = float(mixed_sens["pct_at_4h"].max()) if not mixed_sens.empty else float("nan")
+
     batch_pct = 100.0 * batch_stats[1] / batch_stats[0] if batch_stats[0] else 0.0
+    total_raw_rows = conn.execute(
+        "SELECT COALESCE(SUM(rows_read), 0) FROM ingestion_run_log WHERE status = 'SUCCESS'"
+    ).fetchone()[0]
 
     report_md = f"""# CivicPulse Phase 1 — Management Findings Report
 
 **To:** Prakash Deshmukh, Chief Engineer (Consumer Services), Vidarbha Urja Vitaran Limited (VUVL)  
 **From:** LogicVeda Data Science & Analytics Team  
-**Period Covered:** November 2025 – October 2026 (12 monthly docket exports; 36,518 raw rows; {int(area_df['volume'].sum()):,} valid in-scope dockets)
+**Period Covered:** November 2025 – October 2026 (12 monthly docket exports; {int(total_raw_rows):,} raw rows read; {int(area_df['volume'].sum()):,} valid in-scope dockets represented in the report)
 
 ---
 
@@ -375,14 +409,13 @@ def generate_findings_report(
 
 > **Are rural consumers waiting longer than the standard allows, in which subdivisions, and is the gap with urban consumers widening?**
 
-**Yes.** Across all 12 months, **rural consumers consistently wait longer than the regulatory 24-hour `NO SUPPLY` standard allows**, and the gap against urban subdivisions **widened sharply during the June–September 2026 monsoon** (from an average **{(r_pre - u_pre):.1f}-hour** median gap in Nov–May to **{(r_mon - u_mon):.1f} hours** in Jun–Sep, peaking at **18.1 hours** in July 2026) before narrowing partially in October 2026.
+**The results are mixed at the aggregate level, but several rural-standard subdivisions show substantial delays.** The aggregate rural-standard cohort has a median restoration time of **{rural_aggregate_median:.1f} hours** against the 24-hour target. This aggregate does not mean every rural docket is late: the subdivision results identify **Umred, Katol and Saoner** as priority areas. The average rural-standard versus urban median gap changes from **{(r_pre - u_pre):.1f} hours** in November 2025–May 2026 to **{(r_mon - u_mon):.1f} hours** in June–September 2026. The largest monthly gap in the available series is **{peak_gap:.1f} hours** in **{peak_month}**.
 
-- **Worst-performing rural subdivisions (`NO SUPPLY`, 24h standard):**
-  - **Umred:** Median **{umred['median_hrs']}h**, P90 **{umred['p90_hrs']}h**, only **{umred['pct_within']}%** closed within 24h (**{int(umred['late_count']):,}** late dockets).
-  - **Katol:** Median **{katol['median_hrs']}h**, P90 **{katol['p90_hrs']}h**, **{katol['pct_within']}%** closed within 24h (**{int(katol['late_count']):,}** late dockets).
-  - **Saoner:** Median **{saoner['median_hrs']}h**, P90 **{saoner['p90_hrs']}h**, **{saoner['pct_within']}%** closed within 24h (**{int(saoner['late_count']):,}** late dockets).
-- **Urban paradox:** Although urban city subdivisions have much faster restoration medians (**3.0–4.9h**), the stricter **4-hour urban `NO SUPPLY` target** means urban compliance is also below 60% in every division (**43.4%–59.4%**), driven in part by shift-end batch closing.
-- **Mixed subdivisions (`BUTIBORI`, `HINGNA`, `KAMPTEE`):** Under the 24h rural limit they achieve **73.2%–81.8%** compliance; if any portion is reclassified as urban (4h limit), compliance drops sharply to **8.6%–26.9%**.
+- **Umred:** Median **{umred['median_hrs']:.2f}h**, P90 **{umred['p90_hrs']:.2f}h**, **{umred['pct_within']:.1f}%** within 24h, with **{int(umred['late_count']):,}** late dockets.
+- **Katol:** Median **{katol['median_hrs']:.2f}h**, P90 **{katol['p90_hrs']:.2f}h**, **{katol['pct_within']:.1f}%** within 24h, with **{int(katol['late_count']):,}** late dockets.
+- **Saoner:** Median **{saoner['median_hrs']:.2f}h**, P90 **{saoner['p90_hrs']:.2f}h**, **{saoner['pct_within']:.1f}%** within 24h, with **{int(saoner['late_count']):,}** late dockets.
+- **Urban comparison:** Urban subdivision medians range from **{urban_median_min:.1f}h to {urban_median_max:.1f}h**. Their 4-hour compliance rates range from **{urban_pct_min:.1f}% to {urban_pct_max:.1f}%**.
+- **Mixed subdivisions:** Under the 24-hour rural standard, measured compliance ranges from **{mixed_24_min:.1f}% to {mixed_24_max:.1f}%**. Under the 4-hour urban sensitivity scenario, it ranges from **{mixed_4_min:.1f}% to {mixed_4_max:.1f}%**. This is a sensitivity analysis, not a claim that reclassification has been approved.
 
 ---
 
@@ -394,25 +427,25 @@ def generate_findings_report(
 
 ![Chart 1: No-Supply SoP Compliance by Subdivision](figures/chart1_subdivision_sop_compliance.png)
 
-*Figure 1 shows `NO SUPPLY` compliance across all 14 subdivisions plus `UNALLOCATED`. Rural subdivisions (`UMRED`, `KATOL`, `SAONER`) and mixed subdivisions (`HINGNA`, `BUTIBORI`) lag well behind urban peers on absolute restoration duration despite having a 6x longer target window (24h vs 4h).*
+*Figure 1 compares `NO SUPPLY` compliance across subdivisions using the currently assigned 4-hour urban and 24-hour rural standards. The table reports volume, within-standard, late and pending counts alongside closure-time summaries.*
 
 ### 2. Restoration Time Distribution (Median and 90th Percentile)
 
 ![Chart 2: No-Supply Median and P90 Restoration Time](figures/chart2_restoration_time_distribution.png)
 
-*Figure 2 compares median and P90 restoration hours against the 4h urban and 24h rural limits. Every rural and mixed subdivision has a P90 exceeding 30 hours (reaching 44.2h in `SAONER`), indicating systemic multi-day tail delays.*
+*Figure 2 compares median and P90 restoration hours with the applicable urban and rural limits. The P90 highlights the slower-restoration tail that is not visible from the median alone.*
 
 ### 3. Is the Urban–Rural Gap Widening?
 
 ![Chart 3: Monthly Urban vs Rural Gap](figures/chart3_monthly_urban_rural_gap.png)
 
-*Figure 3 tracks monthly `NO SUPPLY` medians and SoP compliance. During Nov 2025–May 2026, the rural–urban median gap stayed steady at **6.9–10.3 hours**. During monsoon (Jun–Sep 2026), rural medians surged to **21.1h** (July) while urban medians stayed at **3.1–5.4h**, widening the gap to **18.1 hours** (55.3% rural compliance in July).*
+*Figure 3 tracks monthly `NO SUPPLY` medians and within-standard percentages. The rural-standard series includes subdivisions classified as `RURAL` or `MIXED` under the current `sop_area_class` mapping; it should therefore be interpreted as a rural-standard cohort, not rural-only consumers. The largest observed monthly median gap is **{peak_gap:.1f} hours** in **{peak_month}** (rural-standard median **{peak_rural_median:.1f}h** versus urban median **{peak_urban_median:.1f}h**).*
 
 ### 4. Performance Across All Complaint Categories
 
 ![Chart 4: Category-wise SoP Compliance](figures/chart4_category_compliance.png)
 
-*Figure 4 confirms that `NO SUPPLY`, `LINE SNAPPED`, and `TRANSFORMER` drive the majority of rural breaches, whereas `VOLTAGE` and `METER` show higher compliance under longer 240h/360h standards.*
+*Figure 4 compares within-standard compliance across complaint categories and the urban versus rural-standard cohorts. Interpret each category against its own applicable target shown in the underlying query results.*
 
 ### 5. Monsoon Surge, Open Backlog & Feeder Event Perspective
 
@@ -420,29 +453,29 @@ def generate_findings_report(
 
 {_df_to_markdown(ev_comp)}
 
-*Figure 5 shows how monsoon storm days (>400–500 dockets/day) spike end-of-day backlog. Grouping feeder-tagged `NO SUPPLY` dockets into 30-minute outage events consolidates **{int(ev_comp['linked_dockets'].sum()):,}** dockets into **{int(ev_comp['event_count'].sum()):,}** feeder events.*
+*Figure 5 shows daily complaint intake and end-of-day backlog. The accompanying event table summarizes feeder events represented in `fact_feeder_events`; event-level results cover records with sufficient feeder information to form those events and should not be treated as a complete count of all network outages.*
 
 ### 6. Mixed Subdivision Classification Sensitivity
 
 ![Chart 6: Mixed Subdivision Sensitivity](figures/chart6_mixed_sensitivity.png)
 
-*Figure 6 quantifies the regulatory impact of BRD Open Point 4: reclassifying `BUTIBORI`, `HINGNA`, or `KAMPTEE` from rural (24h) to urban (4h) reduces measured `NO SUPPLY` compliance from **73–82%** down to **9–27%**.*
+*Figure 6 compares measured `NO SUPPLY` compliance for mixed subdivisions under the 24-hour rural and 4-hour urban thresholds. The urban-threshold values are a sensitivity scenario to support the unresolved classification decision; they are not a confirmed regulatory reclassification.*
 
 ---
 
 ## Limits of This Evidence
 
-1. **Clerk shift-end batch closing (BRD Open Point 1):** **{batch_pct:.1f}%** ({batch_stats[1]:,} of {batch_stats[0]:,}) of closed dockets carry exact shift-change timestamps (`00:00`, `08:00`, `16:00`), adding up to 8 hours of administrative lag to recorded restoration times (particularly distorting the tight 4-hour urban `NO SUPPLY` threshold).
-2. **Missing feeder codes (BRD Open Point 2):** Only **50.8%** of `NO SUPPLY` dockets contain a `FEEDER` code, so event-level metrics under-count total network outages until call-centre agents tag feeders consistently.
-3. **August 2026 UTC export & planned shutdowns:** The August 2026 export was shifted by `+05:30` to restore IST alignment (verified via shift-end peaks moving from `02:30/10:30/18:30` to `08:00/16:00/00:00`). Planned shutdown exclusions await the client's final shutdown list.
+1. **Clerk shift-end batch closing (BRD Open Point 1):** **{batch_pct:.1f}%** ({int(batch_stats[1]):,} of {int(batch_stats[0]):,}) of closed dockets carry exact shift-change timestamps (`00:00`, `08:00`, `16:00`). These timestamps may indicate administrative batch closing and can distort recorded restoration duration, particularly against the 4-hour urban threshold. The timestamp pattern alone does not prove the exact amount of administrative lag.
+2. **Feeder-event coverage (BRD Open Point 2):** The event-level table is based on dockets that can be grouped using feeder information. Missing feeder codes mean these event metrics should be interpreted as partial coverage, not a complete outage census.
+3. **Planned shutdowns:** Planned-shutdown exclusions depend on the availability and completeness of the client's shutdown reference list. The current report excludes records flagged as planned shutdown in the data; confirm the reference list with the client before treating the exclusion as complete.
 
 ---
 
 ## Three Management Recommendations
 
-1. **Deploy pre-monsoon rural restoration teams in Umred, Katol, and Saoner:** Prioritize line-snapped and transformer spares plus dedicated night-shift FOC gangs in `UMRED` (54.2% compliance) and `KATOL` (65.3%) before June 2027, targeting a reduction in P90 restoration below 24 hours.
-2. **Replace shift-end batch closing with lineman mobile/IVR closure and mandatory feeder tagging:** Capturing actual field restoration timestamps (eliminating the {batch_pct:.1f}% batch-closure distortion) and making `FEEDER` mandatory for `NO SUPPLY` dockets will directly improve measured 4h urban compliance and full feeder-event tracking ahead of the April 2027 regulatory mandate.
-3. **Confirm feeder-level urban/rural mapping for Butibori, Hingna, and Kamptee with the regulator:** Before April 2027 reporting begins, tag each feeder in the three mixed subdivisions as urban or rural so regulatory SoP statements reflect true consumer density rather than whole-subdivision approximations.
+1. **Prioritize rural-standard restoration improvement in Umred, Katol and Saoner:** Review the high P90 values and late-docket volumes in these subdivisions. Plan pre-monsoon staffing, escalation coverage and availability of line-snapped and transformer spares, then monitor monthly median, P90 and within-24-hour compliance.
+2. **Improve field closure timestamps and feeder capture:** Move closure recording closer to the actual field restoration time through a mobile or IVR workflow, and strengthen mandatory feeder identification for `NO SUPPLY` dockets. Track the batch-timestamp share and feeder-event coverage after implementation.
+3. **Resolve mixed-subdivision classification with the client and regulator:** Confirm the appropriate urban/rural classification at feeder level for Butibori, Hingna and Kamptee before using the sensitivity results for regulatory reporting. Until confirmed, present the 4-hour figures as scenarios only.
 """
     out_report.write_text(report_md, encoding="utf-8")
     return out_report
@@ -455,3 +488,5 @@ def generate_all_outputs(db_path: Path | None = None) -> None:
         dq_path = generate_data_quality_note(conn)
         fr_path = generate_findings_report(conn)
     print(f"Generated {dq_path} and {fr_path}")
+
+

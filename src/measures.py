@@ -204,7 +204,7 @@ def get_monthly_sop_statement(
         WHERE logged_month = ?
           AND NOT is_planned_shutdown
         GROUP BY {dim_col}
-        ORDER BY Received DESC
+        ORDER BY Received DESC, "{label}" ASC
         """,
         [year_month],
     ).df()
@@ -287,3 +287,4 @@ def get_missed_sop_dockets(
         """,
         params,
     ).df()
+
