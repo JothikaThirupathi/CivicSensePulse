@@ -2,7 +2,7 @@
 
 - **Total rows read:** 36,518
 - **Total valid in-scope dockets loaded:** 30,475
-- **Total rows set aside (rejected / out-of-scope / deduplicated):** 6,043
+- **Total rows set aside:** 6,043
 - **Accounting reconciliation (`read == loaded + rejected`):** PASS
 - **PII check:** `CONSUMER_NAME` and `CONTACT` are stripped on read and absent from all tables and examples.
 
@@ -10,18 +10,18 @@
 
 | file_name | rows_read | rows_loaded | rows_rejected | duration_sec | status |
 | --- | --- | --- | --- | --- | --- |
-| VUVL_dockets_2025_11.csv | 2356 | 1882 | 474 | 0.2625 | SUCCESS |
-| VUVL_dockets_2025_12.csv | 2198 | 1756 | 442 | 0.178 | SUCCESS |
-| VUVL_dockets_2026_01.csv | 2381 | 1913 | 468 | 0.1751 | SUCCESS |
-| VUVL_dockets_2026_02.csv | 2204 | 1788 | 416 | 0.1652 | SUCCESS |
-| VUVL_dockets_2026_03.csv | 2338 | 1895 | 443 | 0.1686 | SUCCESS |
-| VUVL_dockets_2026_04.csv | 2185 | 1811 | 374 | 0.1686 | SUCCESS |
-| VUVL_dockets_2026_05.csv | 2680 | 2182 | 498 | 0.3049 | SUCCESS |
-| VUVL_dockets_2026_06.csv | 3808 | 3228 | 580 | 0.258 | SUCCESS |
-| VUVL_dockets_2026_07.csv | 5607 | 4933 | 674 | 0.3926 | SUCCESS |
-| VUVL_dockets_2026_08.csv | 4781 | 4106 | 675 | 0.6525 | SUCCESS |
-| VUVL_dockets_2026_09.csv | 3755 | 3176 | 579 | 0.5644 | SUCCESS |
-| VUVL_dockets_2026_10.csv | 2225 | 1805 | 420 | 0.3688 | SUCCESS |
+| VUVL_dockets_2025_11.csv | 2356 | 1882 | 474 | 0.1845 | SUCCESS |
+| VUVL_dockets_2025_12.csv | 2198 | 1756 | 442 | 0.1451 | SUCCESS |
+| VUVL_dockets_2026_01.csv | 2381 | 1913 | 468 | 0.1715 | SUCCESS |
+| VUVL_dockets_2026_02.csv | 2204 | 1788 | 416 | 0.1579 | SUCCESS |
+| VUVL_dockets_2026_03.csv | 2338 | 1895 | 443 | 0.131 | SUCCESS |
+| VUVL_dockets_2026_04.csv | 2185 | 1811 | 374 | 0.1011 | SUCCESS |
+| VUVL_dockets_2026_05.csv | 2680 | 2182 | 498 | 0.1307 | SUCCESS |
+| VUVL_dockets_2026_06.csv | 3808 | 3228 | 580 | 0.1605 | SUCCESS |
+| VUVL_dockets_2026_07.csv | 5607 | 4933 | 674 | 0.2146 | SUCCESS |
+| VUVL_dockets_2026_08.csv | 4781 | 4106 | 675 | 0.1938 | SUCCESS |
+| VUVL_dockets_2026_09.csv | 3755 | 3176 | 579 | 0.227 | SUCCESS |
+| VUVL_dockets_2026_10.csv | 2225 | 1805 | 420 | 0.1918 | SUCCESS |
 
 ## 2. Rows Set Aside by Reason Code
 

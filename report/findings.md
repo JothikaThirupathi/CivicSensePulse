@@ -24,12 +24,12 @@
 
 ### 1. Overall & Subdivision-Level SoP Compliance
 
-| area_type | sop_area_class | volume | within_std | late | pending | median_hrs | p90_hrs | pct_within |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| UNALLOCATED | RURAL | 1235 | 967.0 | 163.0 | 105.0 | 9.86 | 58.44 | 78.3 |
-| MIXED | RURAL | 6502 | 4528.0 | 1482.0 | 492.0 | 16.08 | 87.97 | 69.6 |
-| RURAL | RURAL | 6349 | 3777.0 | 2067.0 | 505.0 | 22.6 | 140.13 | 59.5 |
-| URBAN | URBAN | 16389 | 9558.0 | 5363.0 | 1468.0 | 5.32 | 42.52 | 58.3 |
+| area_type | sop_area_class | target_hours | volume | closed_count | open_backlog | within_std | late | pending | median_hrs | p90_hrs | pct_within |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| URBAN | URBAN | 240 | 16389 | 14921.0 | 1468.0 | 9558.0 | 5363.0 | 1468.0 | 5.32 | 42.52 | 58.3 |
+| RURAL | RURAL | 360 | 6349 | 5844.0 | 505.0 | 3777.0 | 2067.0 | 505.0 | 22.6 | 140.13 | 59.5 |
+| MIXED | RURAL | 360 | 6502 | 6010.0 | 492.0 | 4528.0 | 1482.0 | 492.0 | 16.08 | 87.97 | 69.6 |
+| UNALLOCATED | RURAL | 360 | 1235 | 1130.0 | 105.0 | 967.0 | 163.0 | 105.0 | 9.86 | 58.44 | 78.3 |
 
 ![Chart 1: No-Supply SoP Compliance by Subdivision](figures/chart1_subdivision_sop_compliance.png)
 
@@ -51,7 +51,7 @@
 
 ![Chart 4: Category-wise SoP Compliance](figures/chart4_category_compliance.png)
 
-*Figure 4 compares within-standard compliance across complaint categories and the urban versus rural-standard cohorts. Interpret each category against its own applicable target shown in the underlying query results.*
+*Figure 4 compares within-standard compliance across complaint categories and the urban versus rural-standard cohorts. Interpret each category against its own applicable target.*
 
 ### 5. Monsoon Surge, Open Backlog & Feeder Event Perspective
 

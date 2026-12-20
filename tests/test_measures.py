@@ -141,3 +141,6 @@ def test_measures_feeder_events_and_weekly_conservation(tmp_path: Path) -> None:
         wk = get_weekly_docket_position(conn, "2026-05-10")
         for _, r in wk.iterrows():
             assert r["Brought fwd"] + r["Logged"] - r["Closed"] == r["Pending"]
+
+            assert k_doc["p90_hours"] == 5.2
+            assert k_doc["median_hours"] == 2.0

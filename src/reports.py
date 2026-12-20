@@ -1,4 +1,5 @@
-"""Reproducible generation of Data Quality Note (R7) and Management Findings Report (Week 4 Task 1)."""
+
+"""Reproducible generation of Data Quality Note (R7) and Management Findings Report."""
 
 from __future__ import annotations
 
@@ -11,31 +12,53 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from src.config import DB_PATH, DOCS_DIR, FIGURES_DIR, REASON_CODES, REPORTS_DIR, PROJECT_ROOT
+from src.config import (
+    DB_PATH,
+    DOCS_DIR,
+    FIGURES_DIR,
+    REASON_CODES,
+    PROJECT_ROOT,
+)
+from src.measures import (
+    get_area_performance,
+    get_daily_trend,
+    get_grouped_performance,
+)
 
 
 def _df_to_markdown(df: pd.DataFrame) -> str:
-    """Format a DataFrame as a GitHub-flavored markdown table without extra dependencies."""
+    """Format a DataFrame as a GitHub-flavored Markdown table."""
     if df.empty:
         return "_No records._"
+
     cols = [str(c) for c in df.columns]
     header = "| " + " | ".join(cols) + " |"
-    sep = "| " + " | ".join(["---"] * len(cols)) + " |"
+    separator = "| " + " | ".join(["---"] * len(cols)) + " |"
     body = [
         "| " + " | ".join("" if pd.isna(v) else str(v) for v in row) + " |"
         for row in df.itertuples(index=False, name=None)
     ]
-    return "\n".join([header, sep, *body])
+    return "\n".join([header, separator, *body])
 
 
-def generate_data_quality_note(conn: duckdb.DuckDBPyConnection, out_path: Path | None = None) -> Path:
-    """Generate docs/data_quality_note.md with ingestion summary, reason-code counts, and non-PII examples."""
+def generate_data_quality_note(
+    conn: duckdb.DuckDBPyConnection,
+    out_path: Path | None = None,
+) -> Path:
+    """Generate the ingestion and data quality note."""
+
     target = out_path or (DOCS_DIR / "data_quality_note.md")
     target.parent.mkdir(parents=True, exist_ok=True)
 
     runs_df = conn.execute(
         """
-        SELECT file_name, rows_read, rows_loaded, rows_rejected, duration_sec, status
+        SELECT
+            file_name,
+            rows_read,
+            rows_loaded,
+            rows_rejected,
+            duration_sec,
+            status
         FROM ingestion_run_log
         WHERE status = 'SUCCESS'
         ORDER BY file_name
@@ -54,49 +77,74 @@ def generate_data_quality_note(conn: duckdb.DuckDBPyConnection, out_path: Path |
     examples_df = conn.execute(
         """
         SELECT DISTINCT ON (reason_code)
-            reason_code, source_file, row_num, docket_no, nature_raw, subdivision_raw, status_raw, reason_detail
+            reason_code,
+            source_file,
+            row_num,
+            docket_no,
+            nature_raw,
+            subdivision_raw,
+            status_raw,
+            reason_detail
         FROM rejected_dockets
         ORDER BY reason_code, source_file, row_num
         """
     ).df()
 
-    tot_read = int(runs_df["rows_read"].sum()) if not runs_df.empty else 0
-    tot_loaded = int(runs_df["rows_loaded"].sum()) if not runs_df.empty else 0
-    tot_rejected = int(runs_df["rows_rejected"].sum()) if not runs_df.empty else 0
+    total_read = int(runs_df["rows_read"].sum()) if not runs_df.empty else 0
+    total_loaded = int(runs_df["rows_loaded"].sum()) if not runs_df.empty else 0
+    total_rejected = (
+        int(runs_df["rows_rejected"].sum()) if not runs_df.empty else 0
+    )
 
     lines = [
         "# CivicPulse — Monthly Data Quality Note (Nov 2025 – Oct 2026)",
         "",
-        f"- **Total rows read:** {tot_read:,}",
-        f"- **Total valid in-scope dockets loaded:** {tot_loaded:,}",
-        f"- **Total rows set aside (rejected / out-of-scope / deduplicated):** {tot_rejected:,}",
-        f"- **Accounting reconciliation (`read == loaded + rejected`):** {'PASS' if tot_read == tot_loaded + tot_rejected else 'FAIL'}",
-        "- **PII check:** `CONSUMER_NAME` and `CONTACT` are stripped on read and absent from all tables and examples.",
+        f"- **Total rows read:** {total_read:,}",
+        f"- **Total valid in-scope dockets loaded:** {total_loaded:,}",
+        f"- **Total rows set aside:** {total_rejected:,}",
+        (
+            "- **Accounting reconciliation (`read == loaded + rejected`):** "
+            f"{'PASS' if total_read == total_loaded + total_rejected else 'FAIL'}"
+        ),
+        (
+            "- **PII check:** `CONSUMER_NAME` and `CONTACT` are stripped on "
+            "read and absent from all tables and examples."
+        ),
         "",
         "## 1. Per-File Ingestion Audit",
         "",
-        _df_to_markdown(runs_df) if not runs_df.empty else "_No successful loads recorded._",
+        (
+            _df_to_markdown(runs_df)
+            if not runs_df.empty
+            else "_No successful loads recorded._"
+        ),
         "",
         "## 2. Rows Set Aside by Reason Code",
         "",
         "| Reason Code | Count | Definition |",
         "|---|---:|---|",
     ]
+
     for _, row in reason_df.iterrows():
         code = row["reason_code"]
-        cnt = int(row["row_count"])
+        count = int(row["row_count"])
         meaning = REASON_CODES.get(code, "")
-        lines.append(f"| `{code}` | {cnt:,} | {meaning} |")
+        lines.append(f"| `{code}` | {count:,} | {meaning} |")
 
     lines.extend(
         [
             "",
             "## 3. Representative Non-PII Examples",
             "",
-            _df_to_markdown(examples_df) if not examples_df.empty else "_None._",
+            (
+                _df_to_markdown(examples_df)
+                if not examples_df.empty
+                else "_None._"
+            ),
             "",
         ]
     )
+
     target.write_text("\n".join(lines), encoding="utf-8")
     return target
 
@@ -106,90 +154,53 @@ def generate_findings_report(
     report_path: Path | None = None,
     figures_dir: Path | None = None,
 ) -> Path:
-    """Generate management findings report with <= 6 charts and <= 3 recommendations (Week 4 Task 1)."""
+    """Generate management findings report with six charts and three recommendations."""
+
     out_report = report_path or (PROJECT_ROOT / "report" / "findings.md")
     fig_dir = figures_dir or FIGURES_DIR
+
     out_report.parent.mkdir(parents=True, exist_ok=True)
     fig_dir.mkdir(parents=True, exist_ok=True)
 
-    plt.rcParams.update({"figure.dpi": 150, "axes.spines.top": False, "axes.spines.right": False})
+    plt.rcParams.update(
+        {
+            "figure.dpi": 150,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+        }
+    )
 
-    # Overall urban vs rural vs mixed comparison
-    area_df = conn.execute(
-        """
-        SELECT
-            area_type,
-            sop_area_class,
-            COUNT(*) AS volume,
-            SUM(CASE WHEN sop_outcome = 'WITHIN_STD' THEN 1 ELSE 0 END) AS within_std,
-            SUM(CASE WHEN sop_outcome = 'LATE' THEN 1 ELSE 0 END) AS late,
-            SUM(CASE WHEN sop_outcome = 'PENDING' THEN 1 ELSE 0 END) AS pending,
-            ROUND(MEDIAN(resolution_hours) FILTER (WHERE is_closed), 2) AS median_hrs,
-            ROUND(QUANTILE_CONT(resolution_hours, 0.90) FILTER (WHERE is_closed), 2) AS p90_hrs,
-            ROUND(100.0 * SUM(CASE WHEN sop_outcome = 'WITHIN_STD' THEN 1 ELSE 0 END) / COUNT(*), 1) AS pct_within
-        FROM fact_complaints
-        WHERE NOT is_planned_shutdown
-        GROUP BY area_type, sop_area_class
-        ORDER BY pct_within DESC
-        """
-    ).df()
+    # 1. Overall area performance: measures are supplied by src.measures.
+    area_df = get_area_performance(conn)
 
-    # No-supply urban vs rural/mixed (the flagship SoP comparison: 4h vs 24h)
-    ns_sub_df = conn.execute(
-        """
-        SELECT
-            subdivision_key,
-            area_type,
-            sop_area_class,
-            target_hours,
-            COUNT(*) AS volume,
-            ROUND(MEDIAN(resolution_hours) FILTER (WHERE is_closed), 2) AS median_hrs,
-            ROUND(QUANTILE_CONT(resolution_hours, 0.90) FILTER (WHERE is_closed), 2) AS p90_hrs,
-            ROUND(100.0 * SUM(CASE WHEN sop_outcome = 'WITHIN_STD' THEN 1 ELSE 0 END) / COUNT(*), 1) AS pct_within,
-            SUM(CASE WHEN sop_outcome = 'LATE' THEN 1 ELSE 0 END) AS late_count
-        FROM fact_complaints
-        WHERE NOT is_planned_shutdown AND category_key = 'NO SUPPLY'
-        GROUP BY subdivision_key, area_type, sop_area_class, target_hours
-        ORDER BY pct_within ASC
-        """
-    ).df()
+    # 2. No-supply performance by subdivision.
+    ns_sub_df = get_grouped_performance(
+        conn,
+        ["subdivision_key", "area_type", "sop_area_class"],
+        category="NO SUPPLY",
+    )
 
-    # Monthly urban vs rural trend (all categories and NO SUPPLY)
-    monthly_df = conn.execute(
-        """
-        SELECT
-            logged_month,
-            sop_area_class,
-            COUNT(*) AS volume,
-            ROUND(MEDIAN(resolution_hours) FILTER (WHERE is_closed), 2) AS median_hrs,
-            ROUND(100.0 * SUM(CASE WHEN sop_outcome = 'WITHIN_STD' THEN 1 ELSE 0 END) / COUNT(*), 1) AS pct_within
-        FROM fact_complaints
-        WHERE NOT is_planned_shutdown
-          AND area_type <> 'UNALLOCATED'
-          AND category_key = 'NO SUPPLY'
-        GROUP BY logged_month, sop_area_class
-        ORDER BY logged_month, sop_area_class
-        """
-    ).df()
+    ns_sub_df = ns_sub_df.rename(
+        columns={"late": "late_count"}
+    )
 
-    # Category compliance Urban vs Rural
-    cat_df = conn.execute(
-        """
-        SELECT
-            category_key,
-            sop_area_class,
-            MAX(target_hours) AS target_hrs,
-            COUNT(*) AS volume,
-            ROUND(MEDIAN(resolution_hours) FILTER (WHERE is_closed), 2) AS median_hrs,
-            ROUND(100.0 * SUM(CASE WHEN sop_outcome = 'WITHIN_STD' THEN 1 ELSE 0 END) / COUNT(*), 1) AS pct_within
-        FROM fact_complaints
-        WHERE NOT is_planned_shutdown AND area_type <> 'UNALLOCATED'
-        GROUP BY category_key, sop_area_class
-        ORDER BY category_key, sop_area_class
-        """
-    ).df()
+    # 3. Monthly no-supply performance by urban/rural standard.
+    monthly_df = get_grouped_performance(
+        conn,
+        ["logged_month", "sop_area_class"],
+        category="NO SUPPLY",
+        exclude_unallocated=True,
+    )
 
-    # Dockets vs Feeder Events comparison
+    # 4. Category performance by urban/rural standard.
+    cat_df = get_grouped_performance(
+        conn,
+        ["category_key", "sop_area_class"],
+        exclude_unallocated=True,
+    )
+
+    # 5. Feeder event comparison.
+    # These are event-specific measures, not docket measures.
     ev_comp = conn.execute(
         """
         SELECT
@@ -197,7 +208,12 @@ def generate_findings_report(
             COUNT(*) AS event_count,
             SUM(docket_count) AS linked_dockets,
             ROUND(MEDIAN(event_resolution_hours), 2) AS event_median_hrs,
-            ROUND(100.0 * SUM(CASE WHEN is_within_sop THEN 1 ELSE 0 END) / COUNT(*), 1) AS event_pct_within
+            ROUND(
+                100.0 * SUM(
+                    CASE WHEN is_within_sop THEN 1 ELSE 0 END
+                ) / NULLIF(COUNT(*), 0),
+                1
+            ) AS event_pct_within
         FROM fact_feeder_events
         WHERE area_type <> 'UNALLOCATED'
         GROUP BY sop_area_class
@@ -205,14 +221,31 @@ def generate_findings_report(
         """
     ).df()
 
-    # Sensitivity: Mixed subdivisions (BUTIBORI, HINGNA, KAMPTEE) under 4h urban vs 24h rural
+    # 6. Mixed-subdivision sensitivity scenario.
+    # This is a scenario comparison, not a standard KPI definition.
     mixed_sens = conn.execute(
         """
         SELECT
             subdivision_key,
             COUNT(*) AS volume,
-            ROUND(100.0 * SUM(CASE WHEN is_closed AND resolution_hours <= 24 THEN 1 ELSE 0 END) / COUNT(*), 1) AS pct_at_24h,
-            ROUND(100.0 * SUM(CASE WHEN is_closed AND resolution_hours <= 4 THEN 1 ELSE 0 END) / COUNT(*), 1) AS pct_at_4h
+            ROUND(
+                100.0 * SUM(
+                    CASE
+                        WHEN is_closed AND resolution_hours <= 24
+                        THEN 1 ELSE 0
+                    END
+                ) / NULLIF(COUNT(*), 0),
+                1
+            ) AS pct_at_24h,
+            ROUND(
+                100.0 * SUM(
+                    CASE
+                        WHEN is_closed AND resolution_hours <= 4
+                        THEN 1 ELSE 0
+                    END
+                ) / NULLIF(COUNT(*), 0),
+                1
+            ) AS pct_at_4h
         FROM fact_complaints
         WHERE NOT is_planned_shutdown
           AND category_key = 'NO SUPPLY'
@@ -222,179 +255,433 @@ def generate_findings_report(
         """
     ).df()
 
-    # Batch closing check (exact 00:00, 08:00, 16:00 closures)
+    # Batch closing audit.
     batch_stats = conn.execute(
         """
         SELECT
             COUNT(*) FILTER (WHERE is_closed) AS total_closed,
-            COUNT(*) FILTER (WHERE is_closed AND EXTRACT(MINUTE FROM closed_at) = 0 AND EXTRACT(HOUR FROM closed_at) IN (0, 8, 16)) AS batch_closed
+            COUNT(*) FILTER (
+                WHERE is_closed
+                  AND EXTRACT(MINUTE FROM closed_at) = 0
+                  AND EXTRACT(HOUR FROM closed_at) IN (0, 8, 16)
+            ) AS batch_closed
         FROM fact_complaints
         WHERE NOT is_planned_shutdown
         """
     ).fetchone()
 
-    # --- Chart 1: No-Supply SoP Compliance by Subdivision (Urban vs Mixed vs Rural) ---
+    # --- Chart 1: No-supply SoP compliance by subdivision ---
     c1_df = ns_sub_df.sort_values("pct_within", ascending=True)
-    color_map = {"URBAN": "#2563EB", "MIXED": "#F59E0B", "RURAL": "#DC2626", "UNALLOCATED": "#6B7280"}
+
+    color_map = {
+        "URBAN": "#2563EB",
+        "MIXED": "#F59E0B",
+        "RURAL": "#DC2626",
+        "UNALLOCATED": "#6B7280",
+    }
+
     fig, ax = plt.subplots(figsize=(9, 5.2))
+
     bars = ax.barh(
         c1_df["subdivision_key"],
         c1_df["pct_within"],
-        color=[color_map[a] for a in c1_df["area_type"]],
+        color=[color_map.get(a, "#6B7280") for a in c1_df["area_type"]],
     )
+
     ax.set_xlabel("% Closed Within SoP Standard (4h Urban / 24h Rural)")
-    ax.set_title("Chart 1: No-Supply SoP Compliance by Subdivision (Nov 2025 – Oct 2026)")
+    ax.set_title(
+        "Chart 1: No-Supply SoP Compliance by Subdivision "
+        "(Nov 2025 – Oct 2026)"
+    )
     ax.set_xlim(0, 100)
-    for bar, val in zip(bars, c1_df["pct_within"]):
-        ax.text(val + 1.2, bar.get_y() + bar.get_height() / 2, f"{val:.1f}%", va="center", fontsize=8)
+
+    for bar, value in zip(bars, c1_df["pct_within"]):
+        ax.text(
+            value + 1.2,
+            bar.get_y() + bar.get_height() / 2,
+            f"{value:.1f}%",
+            va="center",
+            fontsize=8,
+        )
+
     from matplotlib.patches import Patch
 
-    legend_handles = [Patch(facecolor=c, label=lbl) for lbl, c in color_map.items()]
-    ax.legend(handles=legend_handles, loc="lower right", frameon=False, ncol=2)
+    legend_handles = [
+        Patch(facecolor=color, label=label)
+        for label, color in color_map.items()
+    ]
+
+    ax.legend(
+        handles=legend_handles,
+        loc="lower right",
+        frameon=False,
+        ncol=2,
+    )
+
     plt.tight_layout()
     fig.savefig(fig_dir / "chart1_subdivision_sop_compliance.png")
     plt.close(fig)
 
-    # --- Chart 2: No-Supply Median & P90 Restoration Time vs Allowed Standard ---
+    # --- Chart 2: Median and P90 restoration time ---
     c2_df = ns_sub_df.sort_values("median_hrs", ascending=True)
+
     fig, ax = plt.subplots(figsize=(9, 5.2))
     y_pos = range(len(c2_df))
-    ax.barh(y_pos, c2_df["p90_hrs"], color="#CBD5E1", label="90th Percentile (hrs)")
-    ax.barh(y_pos, c2_df["median_hrs"], color=[color_map[a] for a in c2_df["area_type"]], label="Median (hrs)")
-    ax.axvline(4, color="#1D4ED8", linestyle="--", linewidth=1.2, label="Urban Limit (4h)")
-    ax.axvline(24, color="#B91C1C", linestyle="--", linewidth=1.2, label="Rural Limit (24h)")
+
+    ax.barh(
+        y_pos,
+        c2_df["p90_hrs"],
+        color="#CBD5E1",
+        label="90th Percentile (hrs)",
+    )
+
+    ax.barh(
+        y_pos,
+        c2_df["median_hrs"],
+        color=[
+            color_map.get(a, "#6B7280")
+            for a in c2_df["area_type"]
+        ],
+        label="Median (hrs)",
+    )
+
+    ax.axvline(
+        4,
+        color="#1D4ED8",
+        linestyle="--",
+        linewidth=1.2,
+        label="Urban Limit (4h)",
+    )
+
+    ax.axvline(
+        24,
+        color="#B91C1C",
+        linestyle="--",
+        linewidth=1.2,
+        label="Rural Limit (24h)",
+    )
+
     ax.set_yticks(list(y_pos))
     ax.set_yticklabels(c2_df["subdivision_key"])
     ax.set_xlabel("Restoration Time (Hours)")
-    ax.set_title("Chart 2: No-Supply Median & P90 Restoration Time by Subdivision")
+    ax.set_title(
+        "Chart 2: No-Supply Median & P90 Restoration Time by Subdivision"
+    )
     ax.legend(loc="lower right", frameon=False, fontsize=8)
+
     plt.tight_layout()
     fig.savefig(fig_dir / "chart2_restoration_time_distribution.png")
     plt.close(fig)
 
-    # --- Chart 3: Monthly Urban vs Rural Gap (Median Hours & % Within SoP) ---
-    piv_med = monthly_df.pivot(index="logged_month", columns="sop_area_class", values="median_hrs")
-    piv_pct = monthly_df.pivot(index="logged_month", columns="sop_area_class", values="pct_within")
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 6.2), sharex=True)
-    ax1.plot(piv_med.index, piv_med["RURAL"], marker="o", color="#DC2626", label="Rural/Mixed Median (hrs)")
-    ax1.plot(piv_med.index, piv_med["URBAN"], marker="s", color="#2563EB", label="Urban Median (hrs)")
+    # --- Chart 3: Monthly urban vs rural-standard gap ---
+    piv_med = monthly_df.pivot(
+        index="logged_month",
+        columns="sop_area_class",
+        values="median_hrs",
+    )
+
+    piv_pct = monthly_df.pivot(
+        index="logged_month",
+        columns="sop_area_class",
+        values="pct_within",
+    )
+
+    fig, (ax1, ax2) = plt.subplots(
+        2,
+        1,
+        figsize=(9, 6.2),
+        sharex=True,
+    )
+
+    if "RURAL" in piv_med.columns:
+        ax1.plot(
+            piv_med.index,
+            piv_med["RURAL"],
+            marker="o",
+            color="#DC2626",
+            label="Rural/Mixed Median (hrs)",
+        )
+
+    if "URBAN" in piv_med.columns:
+        ax1.plot(
+            piv_med.index,
+            piv_med["URBAN"],
+            marker="s",
+            color="#2563EB",
+            label="Urban Median (hrs)",
+        )
+
     ax1.set_ylabel("Median Hours")
-    ax1.set_title("Chart 3: Monthly Urban vs Rural/Mixed No-Supply Restoration Gap")
+    ax1.set_title(
+        "Chart 3: Monthly Urban vs Rural/Mixed No-Supply Restoration Gap"
+    )
     ax1.legend(frameon=False, loc="upper left")
-    ax2.plot(piv_pct.index, piv_pct["RURAL"], marker="o", color="#DC2626", label="Rural/Mixed % Within 24h Std")
-    ax2.plot(piv_pct.index, piv_pct["URBAN"], marker="s", color="#2563EB", label="Urban % Within 4h Std")
+
+    if "RURAL" in piv_pct.columns:
+        ax2.plot(
+            piv_pct.index,
+            piv_pct["RURAL"],
+            marker="o",
+            color="#DC2626",
+            label="Rural/Mixed % Within 24h Std",
+        )
+
+    if "URBAN" in piv_pct.columns:
+        ax2.plot(
+            piv_pct.index,
+            piv_pct["URBAN"],
+            marker="s",
+            color="#2563EB",
+            label="Urban % Within 4h Std",
+        )
+
     ax2.set_ylabel("% Within SoP")
     ax2.set_ylim(0, 100)
     ax2.legend(frameon=False, loc="lower left")
+
     plt.xticks(rotation=45)
     plt.tight_layout()
     fig.savefig(fig_dir / "chart3_monthly_urban_rural_gap.png")
     plt.close(fig)
 
-    # --- Chart 4: Category-wise SoP Compliance (Urban vs Rural/Mixed) ---
-    piv_cat = cat_df.pivot(index="category_key", columns="sop_area_class", values="pct_within").sort_values("RURAL")
+    # --- Chart 4: Category-wise SoP compliance ---
+    piv_cat = cat_df.pivot(
+        index="category_key",
+        columns="sop_area_class",
+        values="pct_within",
+    )
+
+    if "RURAL" in piv_cat.columns:
+        piv_cat = piv_cat.sort_values("RURAL")
+
     fig, ax = plt.subplots(figsize=(8.5, 4.5))
+
     x = range(len(piv_cat))
-    w = 0.36
-    ax.bar([i - w / 2 for i in x], piv_cat["URBAN"], width=w, color="#2563EB", label="Urban")
-    ax.bar([i + w / 2 for i in x], piv_cat["RURAL"], width=w, color="#DC2626", label="Rural / Mixed")
+    width = 0.36
+
+    if "URBAN" in piv_cat.columns:
+        ax.bar(
+            [i - width / 2 for i in x],
+            piv_cat["URBAN"],
+            width=width,
+            color="#2563EB",
+            label="Urban",
+        )
+
+    if "RURAL" in piv_cat.columns:
+        ax.bar(
+            [i + width / 2 for i in x],
+            piv_cat["RURAL"],
+            width=width,
+            color="#DC2626",
+            label="Rural / Mixed",
+        )
+
     ax.set_xticks(list(x))
     ax.set_xticklabels(piv_cat.index, rotation=20, ha="right")
     ax.set_ylabel("% Within SoP")
     ax.set_ylim(0, 105)
-    ax.set_title("Chart 4: SoP Compliance Across All Complaint Categories (Urban vs Rural/Mixed)")
+    ax.set_title(
+        "Chart 4: SoP Compliance Across All Complaint Categories"
+    )
     ax.legend(frameon=False)
+
     plt.tight_layout()
     fig.savefig(fig_dir / "chart4_category_compliance.png")
     plt.close(fig)
 
-    # --- Chart 5: Daily Volume vs Open Backlog Trend (Monsoon Surge) ---
-    daily_df = conn.execute(
-        """
-        SELECT
-            calendar_date,
-            SUM(opened_count) AS opened,
-            SUM(open_eod_count) AS open_eod
-        FROM daily_complaints
-        GROUP BY calendar_date
-        ORDER BY calendar_date
-        """
-    ).df()
-    daily_df["calendar_date"] = pd.to_datetime(daily_df["calendar_date"])
+    # --- Chart 5: Daily volume and open backlog ---
+    daily_df = get_daily_trend(conn)
+
+    daily_df["calendar_date"] = pd.to_datetime(
+        daily_df["calendar_date"]
+    )
+
     fig, ax1 = plt.subplots(figsize=(9, 4.3))
-    ax1.plot(daily_df["calendar_date"], daily_df["opened"], color="#94A3B8", alpha=0.8, label="Daily Opened Dockets")
+
+    ax1.plot(
+        daily_df["calendar_date"],
+        daily_df["opened"],
+        color="#94A3B8",
+        alpha=0.8,
+        label="Daily Opened Dockets",
+    )
+
     ax1.set_ylabel("Daily Dockets Opened", color="#475569")
+
     ax2 = ax1.twinx()
-    ax2.plot(daily_df["calendar_date"], daily_df["open_eod"], color="#DC2626", linewidth=1.6, label="End-of-Day Open Backlog")
+
+    ax2.plot(
+        daily_df["calendar_date"],
+        daily_df["open_eod"],
+        color="#DC2626",
+        linewidth=1.6,
+        label="End-of-Day Open Backlog",
+    )
+
     ax2.set_ylabel("Open Backlog (EOD)", color="#DC2626")
-    ax1.set_title("Chart 5: Daily Complaint Intake and End-of-Day Backlog (Nov 2025 – Oct 2026)")
+
+    ax1.set_title(
+        "Chart 5: Daily Complaint Intake and End-of-Day Backlog "
+        "(Nov 2025 – Oct 2026)"
+    )
+
     plt.tight_layout()
     fig.savefig(fig_dir / "chart5_daily_backlog_trend.png")
     plt.close(fig)
 
-    # --- Chart 6: Mixed Subdivisions Sensitivity (4h Urban vs 24h Rural Standard) ---
+    # --- Chart 6: Mixed-subdivision sensitivity ---
     fig, ax = plt.subplots(figsize=(7.5, 4.2))
+
     x = range(len(mixed_sens))
-    w = 0.35
-    ax.bar([i - w / 2 for i in x], mixed_sens["pct_at_24h"], width=w, color="#F59E0B", label="Under 24h Rural Std")
-    ax.bar([i + w / 2 for i in x], mixed_sens["pct_at_4h"], width=w, color="#2563EB", label="Under 4h Urban Std")
+    width = 0.35
+
+    ax.bar(
+        [i - width / 2 for i in x],
+        mixed_sens["pct_at_24h"],
+        width=width,
+        color="#F59E0B",
+        label="Under 24h Rural Std",
+    )
+
+    ax.bar(
+        [i + width / 2 for i in x],
+        mixed_sens["pct_at_4h"],
+        width=width,
+        color="#2563EB",
+        label="Under 4h Urban Std",
+    )
+
     ax.set_xticks(list(x))
     ax.set_xticklabels(mixed_sens["subdivision_key"])
     ax.set_ylabel("% Within Standard")
     ax.set_ylim(0, 100)
-    ax.set_title("Chart 6: Mixed Subdivisions No-Supply Compliance Sensitivity (24h vs 4h)")
+    ax.set_title(
+        "Chart 6: Mixed Subdivisions No-Supply Compliance Sensitivity "
+        "(24h vs 4h)"
+    )
     ax.legend(frameon=False)
+
     plt.tight_layout()
     fig.savefig(fig_dir / "chart6_mixed_sensitivity.png")
     plt.close(fig)
 
-    # Build report metrics from the query results above.
+    # --- Report calculations ---
     rural_only_ns = ns_sub_df[ns_sub_df["area_type"] == "RURAL"]
     urban_ns = ns_sub_df[ns_sub_df["area_type"] == "URBAN"]
     mixed_ns = ns_sub_df[ns_sub_df["area_type"] == "MIXED"]
 
-    umred = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "UMRED"].iloc[0]
-    katol = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "KATOL"].iloc[0]
-    saoner = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "SAONER"].iloc[0]
+    def get_subdivision_row(name: str) -> pd.Series:
+        rows = ns_sub_df[
+            ns_sub_df["subdivision_key"] == name
+        ]
+        if rows.empty:
+            return pd.Series(
+                {
+                    "median_hrs": float("nan"),
+                    "p90_hrs": float("nan"),
+                    "pct_within": float("nan"),
+                    "late_count": 0,
+                }
+            )
+        return rows.iloc[0]
 
-    # The monthly RURAL SoP cohort includes mixed subdivisions because they are
-    # currently assessed against the rural 24-hour standard.
-    u_pre = piv_med.loc["2025-11":"2026-05", "URBAN"].mean()
-    r_pre = piv_med.loc["2025-11":"2026-05", "RURAL"].mean()
-    u_mon = piv_med.loc["2026-06":"2026-09", "URBAN"].mean()
-    r_mon = piv_med.loc["2026-06":"2026-09", "RURAL"].mean()
+    umred = get_subdivision_row("UMRED")
+    katol = get_subdivision_row("KATOL")
+    saoner = get_subdivision_row("SAONER")
 
-    monthly_gap = (piv_med["RURAL"] - piv_med["URBAN"]).dropna()
-    peak_month = str(monthly_gap.idxmax())
-    peak_gap = float(monthly_gap.max())
-    peak_rural_median = float(piv_med.loc[peak_month, "RURAL"])
-    peak_urban_median = float(piv_med.loc[peak_month, "URBAN"])
-
-    rural_aggregate_median = conn.execute(
-        """
-        SELECT ROUND(MEDIAN(resolution_hours) FILTER (WHERE is_closed), 2)
-        FROM fact_complaints
-        WHERE NOT is_planned_shutdown
-          AND category_key = 'NO SUPPLY'
-          AND sop_area_class = 'RURAL'
-        """
-    ).fetchone()[0]
-    rural_aggregate_median = (
-        float(rural_aggregate_median) if rural_aggregate_median is not None else float("nan")
+    # Rural-standard cohort includes RURAL and MIXED classifications.
+    rural_cohort = get_grouped_performance(
+        conn,
+        ["sop_area_class"],
+        category="NO SUPPLY",
     )
 
-    urban_median_min = float(urban_ns["median_hrs"].min()) if not urban_ns.empty else float("nan")
-    urban_median_max = float(urban_ns["median_hrs"].max()) if not urban_ns.empty else float("nan")
-    urban_pct_min = float(urban_ns["pct_within"].min()) if not urban_ns.empty else float("nan")
-    urban_pct_max = float(urban_ns["pct_within"].max()) if not urban_ns.empty else float("nan")
-    mixed_24_min = float(mixed_sens["pct_at_24h"].min()) if not mixed_sens.empty else float("nan")
-    mixed_24_max = float(mixed_sens["pct_at_24h"].max()) if not mixed_sens.empty else float("nan")
-    mixed_4_min = float(mixed_sens["pct_at_4h"].min()) if not mixed_sens.empty else float("nan")
-    mixed_4_max = float(mixed_sens["pct_at_4h"].max()) if not mixed_sens.empty else float("nan")
+    rural_rows = rural_cohort[
+        rural_cohort["sop_area_class"] == "RURAL"
+    ]
 
-    batch_pct = 100.0 * batch_stats[1] / batch_stats[0] if batch_stats[0] else 0.0
+    rural_aggregate_median = (
+        float(rural_rows.iloc[0]["median_hrs"])
+        if not rural_rows.empty
+        and pd.notna(rural_rows.iloc[0]["median_hrs"])
+        else float("nan")
+    )
+
+    # Period averages for the monthly comparison.
+    if not piv_med.empty and "URBAN" in piv_med.columns and "RURAL" in piv_med.columns:
+        u_pre = piv_med.loc["2025-11":"2026-05", "URBAN"].mean()
+        r_pre = piv_med.loc["2025-11":"2026-05", "RURAL"].mean()
+        u_mon = piv_med.loc["2026-06":"2026-09", "URBAN"].mean()
+        r_mon = piv_med.loc["2026-06":"2026-09", "RURAL"].mean()
+
+        monthly_gap = (
+            piv_med["RURAL"] - piv_med["URBAN"]
+        ).dropna()
+    else:
+        u_pre = r_pre = u_mon = r_mon = float("nan")
+        monthly_gap = pd.Series(dtype=float)
+
+    if not monthly_gap.empty:
+        peak_month = str(monthly_gap.idxmax())
+        peak_gap = float(monthly_gap.max())
+        peak_rural_median = float(
+            piv_med.loc[peak_month, "RURAL"]
+        )
+        peak_urban_median = float(
+            piv_med.loc[peak_month, "URBAN"]
+        )
+    else:
+        peak_month = "Unavailable"
+        peak_gap = float("nan")
+        peak_rural_median = float("nan")
+        peak_urban_median = float("nan")
+
+    urban_median_min = (
+        float(urban_ns["median_hrs"].min())
+        if not urban_ns.empty else float("nan")
+    )
+    urban_median_max = (
+        float(urban_ns["median_hrs"].max())
+        if not urban_ns.empty else float("nan")
+    )
+    urban_pct_min = (
+        float(urban_ns["pct_within"].min())
+        if not urban_ns.empty else float("nan")
+    )
+    urban_pct_max = (
+        float(urban_ns["pct_within"].max())
+        if not urban_ns.empty else float("nan")
+    )
+
+    mixed_24_min = (
+        float(mixed_sens["pct_at_24h"].min())
+        if not mixed_sens.empty else float("nan")
+    )
+    mixed_24_max = (
+        float(mixed_sens["pct_at_24h"].max())
+        if not mixed_sens.empty else float("nan")
+    )
+    mixed_4_min = (
+        float(mixed_sens["pct_at_4h"].min())
+        if not mixed_sens.empty else float("nan")
+    )
+    mixed_4_max = (
+        float(mixed_sens["pct_at_4h"].max())
+        if not mixed_sens.empty else float("nan")
+    )
+
+    batch_pct = (
+        100.0 * batch_stats[1] / batch_stats[0]
+        if batch_stats[0] else 0.0
+    )
+
     total_raw_rows = conn.execute(
-        "SELECT COALESCE(SUM(rows_read), 0) FROM ingestion_run_log WHERE status = 'SUCCESS'"
+        """
+        SELECT COALESCE(SUM(rows_read), 0)
+        FROM ingestion_run_log
+        WHERE status = 'SUCCESS'
+        """
     ).fetchone()[0]
 
     report_md = f"""# CivicPulse Phase 1 — Management Findings Report
@@ -445,7 +732,7 @@ def generate_findings_report(
 
 ![Chart 4: Category-wise SoP Compliance](figures/chart4_category_compliance.png)
 
-*Figure 4 compares within-standard compliance across complaint categories and the urban versus rural-standard cohorts. Interpret each category against its own applicable target shown in the underlying query results.*
+*Figure 4 compares within-standard compliance across complaint categories and the urban versus rural-standard cohorts. Interpret each category against its own applicable target.*
 
 ### 5. Monsoon Surge, Open Backlog & Feeder Event Perspective
 
@@ -477,16 +764,18 @@ def generate_findings_report(
 2. **Improve field closure timestamps and feeder capture:** Move closure recording closer to the actual field restoration time through a mobile or IVR workflow, and strengthen mandatory feeder identification for `NO SUPPLY` dockets. Track the batch-timestamp share and feeder-event coverage after implementation.
 3. **Resolve mixed-subdivision classification with the client and regulator:** Confirm the appropriate urban/rural classification at feeder level for Butibori, Hingna and Kamptee before using the sensitivity results for regulatory reporting. Until confirmed, present the 4-hour figures as scenarios only.
 """
+
     out_report.write_text(report_md, encoding="utf-8")
     return out_report
 
 
 def generate_all_outputs(db_path: Path | None = None) -> None:
-    """Connect to DuckDB and generate Data Quality Note + Findings Report with charts."""
+    """Generate the Data Quality Note and Management Findings Report."""
+
     target = db_path or DB_PATH
+
     with duckdb.connect(str(target), read_only=True) as conn:
         dq_path = generate_data_quality_note(conn)
-        fr_path = generate_findings_report(conn)
-    print(f"Generated {dq_path} and {fr_path}")
+        findings_path = generate_findings_report(conn)
 
-
+    print(f"Generated {dq_path} and {findings_path}")
