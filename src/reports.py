@@ -353,6 +353,17 @@ def generate_findings_report(
     urban_ns = ns_sub_df[ns_sub_df["area_type"] == "URBAN"]
     mixed_ns = ns_sub_df[ns_sub_df["area_type"] == "MIXED"]
 
+
+    required_subdivisions = {"UMRED", "KATOL", "SAONER"}
+    available_subdivisions = set(ns_sub_df["subdivision_key"])
+    missing_subdivisions = required_subdivisions - available_subdivisions
+
+    if missing_subdivisions:
+        missing = ", ".join(sorted(missing_subdivisions))
+        raise ValueError(
+            f"Cannot generate findings report. Missing subdivisions: {missing}"
+        )
+    
     umred = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "UMRED"].iloc[0]
     katol = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "KATOL"].iloc[0]
     saoner = ns_sub_df.loc[ns_sub_df["subdivision_key"] == "SAONER"].iloc[0]
