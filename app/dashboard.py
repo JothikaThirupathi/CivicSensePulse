@@ -1,7 +1,8 @@
-"""VUVL CivicPulse Service Analytics Dashboard (BRD 7.8 & Section 10)."""
+﻿"""VUVL CivicPulse Service Analytics Dashboard (BRD 7.8 & Section 10)."""
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -14,7 +15,13 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.config import DB_PATH
+from src.config import DB_PATH as DEFAULT_DB_PATH
+from src.pipeline import rebuild_all
+
+DEMO_MODE = os.getenv("CIVICPULSE_DEMO_MODE", "false").lower() == "true"
+DEFAULT_DEMO_DB_PATH = ROOT / "data" / "demo" / "civicpulse_demo.duckdb"
+DB_PATH = Path(os.getenv("CIVICPULSE_DB_PATH", str(DEFAULT_DEMO_DB_PATH if DEMO_MODE else DEFAULT_DB_PATH)))
+
 from src.measures import (
     get_daily_trend,
     get_kpis,
@@ -25,8 +32,8 @@ from src.measures import (
 )
 
 st.set_page_config(
-    page_title="VUVL CivicPulse — Service Analytics",
-    page_icon="⚡",
+    page_title="VUVL CivicPulse â€” Service Analytics",
+    page_icon="âš¡",
     layout="wide",
 )
 
@@ -41,9 +48,18 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+def _ensure_demo_database() -> None:
+    if DEMO_MODE and not DB_PATH.exists():
+        with st.spinner("Preparing synthetic demo database..."):
+            rebuild_all(
+                raw_dir=ROOT / "data" / "demo_raw",
+                db_path=DB_PATH,
+                parquet_dir=ROOT / "data" / "demo_parquet",
+            )
 
 @st.cache_resource
 def _get_conn() -> duckdb.DuckDBPyConnection:
+    _ensure_demo_database()
     if not DB_PATH.exists():
         raise FileNotFoundError(
             f"DuckDB database not found at {DB_PATH}. Run `python -m src.pipeline rebuild` first."
@@ -52,7 +68,11 @@ def _get_conn() -> duckdb.DuckDBPyConnection:
 
 
 def main() -> None:
-    st.title("VUVL CivicPulse — Consumer Service & SoP Analytics")
+    st.title("VUVL CivicPulse â€” Consumer Service & SoP Analytics")
+    st.info(
+        "DEMO ENVIRONMENT: This dashboard uses synthetic data for demonstration. "
+        "It does not display actual VUVL consumer or operational records."
+    )
     st.caption("Vidarbha Urja Vitaran Limited (Nagpur) | Authoritative DuckDB/Parquet Metrics (Zero PII)")
 
     conn = _get_conn()
@@ -164,7 +184,7 @@ def main() -> None:
             )
             st.plotly_chart(fig_ur, use_container_width=True)
 
-        st.subheader("Dockets That Missed Standard (Compensation Audit — BRD R21)")
+        st.subheader("Dockets That Missed Standard (Compensation Audit â€” BRD R21)")
         breach_df = get_missed_sop_dockets(conn)
         st.dataframe(breach_df.head(500), use_container_width=True, hide_index=True)
 
@@ -181,7 +201,7 @@ def main() -> None:
             st.markdown("#### Standards of Performance: Monthly Statement (By Nature)")
             st.dataframe(get_monthly_sop_statement(conn, sel_month, group_by="category"), use_container_width=True, hide_index=True)
         with col_b:
-            st.markdown("#### Monthly Statement (By Subdivision — Apr 2027 Ready)")
+            st.markdown("#### Monthly Statement (By Subdivision â€” Apr 2027 Ready)")
             st.dataframe(get_monthly_sop_statement(conn, sel_month, group_by="subdivision"), use_container_width=True, hide_index=True)
 
         st.markdown("#### Weekly Docket Position (Monday Review)")
