@@ -57,7 +57,7 @@ def _ensure_demo_database() -> None:
                 parquet_dir=ROOT / "data" / "demo_parquet",
             )
 
-@st.cache_resource
+@st.cache_resource(scope="session")
 def _get_conn() -> duckdb.DuckDBPyConnection:
     _ensure_demo_database()
     if not DB_PATH.exists():
