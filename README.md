@@ -1,48 +1,94 @@
 # VUVL CivicPulse — Phase 1: Data Foundation & Service Analytics
 
-Analytics platform for **Vidarbha Urja Vitaran Limited (VUVL)**, Nagpur, built with **Python 3.11+, DuckDB over Parquet, pandas, Pandera, Streamlit, and Docker**.
+CivicPulse is a data analytics platform built for **Vidarbha Urja Vitaran Limited (VUVL), Nagpur**. It processes monthly electricity complaint records, validates data quality, tracks service-level performance, monitors complaint backlogs, and generates management reports.
+
+## Tech Stack
+
+- **Language:** Python 3.11+
+- **Data Processing:** pandas, DuckDB, Parquet
+- **Data Validation:** Pandera
+- **Dashboard:** Streamlit
+- **Database Queries:** SQL
+- **Deployment:** Docker
+- **Testing:** pytest
 
 ## Project Structure
 
-- `data/raw/` — Unmodified client monthly CSV exports + `VUVL_dockets_targets.csv` (gitignored; contains PII)
-- `src/` — Ingestion (`ingestion.py`), Pandera validation & PII stripping (`validation.py`), authoritative measures (`measures.py`), report/chart generation (`reports.py`), and CLI (`pipeline.py`)
-- `sql/` — Documented SQL scripts (`dim_category.sql`, `dim_subdivision.sql`, `dim_calendar.sql`, `fact_feeder_events.sql`, `fact_complaints.sql`, `daily_complaints.sql`)
-- `app/dashboard.py` — Streamlit Monday-review & regulatory dashboard
-- `docs/` — Design document (`design.md`), decision log (`decision_log.md`), and auto-generated data quality note (`data_quality_note.md`)
-- `reports/` — Auto-generated management findings report (`findings_report.md`) and reproducible charts (`reports/figures/`)
-- `tests/` — Automated `pytest` suite covering all validation rules, SQL tables, measures, and privacy controls
+- `src/` — Monthly ingestion, validation, PII stripping, service measures, reporting, and pipeline CLI.
+- `sql/` — SQL scripts for fact tables, dimensions, feeder events, and daily complaint analytics.
+- `app/dashboard.py` — Interactive Streamlit dashboard for service performance and backlog monitoring.
+- `data/` — Input data directory. Client CSV files are not included in this public repository.
+- `docs/` — Project design, decision log, and data quality documentation.
+- `report/findings.md` — Management findings report.
+- `reports/figures/` — Generated charts used in the findings report.
+- `tests/` — Automated tests for ingestion, validation, SQL tables, measures, and privacy controls.
 
 ## Quick Start (Windows PowerShell)
 
-1. Install dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-2. Place the 12 monthly CSV files and `VUVL_dockets_targets.csv` in `data\raw\`.
-3. Rebuild the entire DuckDB/Parquet warehouse and reports with one command:
-   ```powershell
-   python -m src.pipeline rebuild
-   ```
-4. Load an individual monthly file (idempotent):
-   ```powershell
-   python -m src.pipeline load data\raw\VUVL_dockets_2025_11.csv
-   ```
-5. Run automated tests:
-   ```powershell
-   python -m pytest -v
-   ```
-6. Launch the Streamlit dashboard:
-   ```powershell
-   streamlit run app/dashboard.py
-   ```
+### 1. Clone the repository
 
-## Docker Deployment
+```powershell
+git clone https://github.com/Sayed-Ameen04/CivicSensePulse.git
+cd CivicSensePulse
+```
+
+### 2. Create and activate a virtual environment
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+### 3. Install dependencies
+
+```powershell
+pip install -r requirements.txt
+```
+
+### 4. Add input data
+
+Place the required monthly VUVL CSV files and `VUVL_dockets_targets.csv` in `data/raw/`. These client-provided files are not distributed with this repository.
+
+### 5. Build the data warehouse and reports
+
+```powershell
+python -m src.pipeline rebuild
+```
+
+### 6. Run tests
+
+```powershell
+python -m pytest -v
+```
+
+### 7. Launch the dashboard
+
+```powershell
+streamlit run app/dashboard.py
+```
+
+Open `http://localhost:8501` in your browser.
+
+## Docker
+
+Build and start the application:
 
 ```powershell
 docker compose up --build
 ```
+
 Then open `http://localhost:8501`.
 
-## Privacy Guarantee
+## Project Results
 
-`CONSUMER_NAME` and `CONTACT` are dropped immediately upon reading raw CSVs in `src/validation.py` and never appear in DuckDB tables, Parquet files, logs, dashboards, reports, or Git.
+The completed Phase 1 data foundation processed the November 2025–October 2026 dataset:
+
+- **36,518** raw rows read.
+- **30,475** valid in-scope complaint records loaded.
+- **6,043** rows rejected, excluded, or deduplicated.
+
+Automated tests cover ingestion, data validation, SQL outputs, service measures, and privacy controls.
+
+## Privacy
+
+Consumer names and contact details are removed during data processing. Raw client files and other confidential information are excluded from the public repository. The project is designed to prevent personally identifiable information from appearing in analytical outputs.

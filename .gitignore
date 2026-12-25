@@ -24,3 +24,6 @@ Thumbs.db
 # Additional local source datasets
 /data/taxi_zone_lookup.csv
 /data/yellow_tripdata_2025-01.parquet
+
+# Synthetic demo build artifacts
+data/demo_parquet/

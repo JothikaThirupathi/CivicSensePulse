@@ -1,3 +1,4 @@
+
 # CivicPulse — Monthly Data Quality Note (Nov 2025 – Oct 2026)
 
 - **Total rows read:** 36,518

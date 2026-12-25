@@ -20,7 +20,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Run automated tests
-        run: pytest -v
+        run: python -m pytest -v
       - name: Check no raw CSVs or PII in repo
         run: |
           ! git ls-files | grep -E '^data/raw/.*\.csv$'
